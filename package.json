@@ -23,5 +23,11 @@
     },
     "engines": {
         "node": ">=20"
+    },
+    "overrides": {
+        "readdir-glob": {
+            "minimatch": "^11.0.10"
+        },
+        "esbuild": "^0.28.2"
     }
 }
