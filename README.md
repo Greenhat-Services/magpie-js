@@ -1,6 +1,6 @@
 # Magpie for JavaScript
 
-Error tracking and performance monitoring for [Magpie](https://github.com/Greenhat-Services/magpie), for Vue, Nuxt and plain browser and Node apps.
+Error tracking and performance monitoring for [Magpie](https://github.com/Greenhat-Services/magpie), for Vue, Nuxt, React, Next.js and plain browser and Node apps.
 
 | Package | Use it for |
 |---|---|
@@ -89,6 +89,127 @@ Build with `MAGPIE_DSN` and `MAGPIE_AUTH_TOKEN` set (in CI). Without a token the
 
 `init` wraps `app.config.errorHandler` rather than replacing it, and still logs to the console, so nothing you already had stops working.
 
+## React and Next.js
+
+There is no dedicated React or Next.js package yet. The browser and Node SDKs work in both, with errors reported by hand where React catches them. Component names and route-named transactions are not available.
+
+### React (Vite, Create React App)
+
+```sh
+npm install @greenhat-services/magpie-browser
+npm install -D @greenhat-services/magpie-vite-plugin # Vite only, for readable stack traces
+```
+
+```tsx
+// src/main.tsx - init before the app renders
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import * as Magpie from '@greenhat-services/magpie-browser';
+import App from './App';
+
+Magpie.init({
+    dsn: import.meta.env.VITE_MAGPIE_DSN, // process.env.REACT_APP_MAGPIE_DSN in Create React App
+    release: import.meta.env.VITE_MAGPIE_RELEASE,
+    tracesSampleRate: 0.2,
+});
+
+createRoot(document.getElementById('root')!, {
+    // React 19: errors that an error boundary caught, and errors nothing caught
+    onCaughtError: (error) => Magpie.captureException(error),
+    onUncaughtError: (error) => Magpie.captureException(error),
+}).render(
+    <StrictMode>
+        <App />
+    </StrictMode>,
+);
+```
+
+On React 18 these root options do not exist. Report from your own error boundary instead:
+
+```tsx
+componentDidCatch(error: Error, info: { componentStack?: string | null }) {
+    Magpie.withScope((scope) => {
+        scope.setExtra('componentStack', info.componentStack);
+        Magpie.captureException(error);
+    });
+}
+```
+
+Add `magpie()` to the `plugins` of `vite.config.ts` as in the Vue section, and build with `MAGPIE_DSN` and `MAGPIE_AUTH_TOKEN` set.
+
+### Next.js (App Router)
+
+```sh
+npm install @greenhat-services/magpie-browser @greenhat-services/magpie-node
+```
+
+Browser errors (Next.js 15.3+):
+
+```ts
+// instrumentation-client.ts, next to package.json (or in src/)
+import * as Magpie from '@greenhat-services/magpie-browser';
+
+Magpie.init({
+    dsn: process.env.NEXT_PUBLIC_MAGPIE_DSN,
+    environment: process.env.NEXT_PUBLIC_MAGPIE_ENVIRONMENT,
+    tracesSampleRate: 0.2,
+});
+```
+
+On older Next.js, call `init` from a `'use client'` component rendered in `app/layout.tsx`.
+
+Report render errors from the error boundaries:
+
+```tsx
+// app/error.tsx
+'use client';
+
+import { useEffect } from 'react';
+import * as Magpie from '@greenhat-services/magpie-browser';
+
+export default function Error({ error, reset }: { error: Error; reset: () => void }) {
+    useEffect(() => {
+        Magpie.captureException(error);
+    }, [error]);
+
+    return <button onClick={reset}>Try again</button>;
+}
+```
+
+Do the same in `app/global-error.tsx`, which must also render its own `<html>` and `<body>`.
+
+Server errors:
+
+```ts
+// instrumentation.ts
+export async function register() {
+    if (process.env.NEXT_RUNTIME === 'nodejs') {
+        const Magpie = await import('@greenhat-services/magpie-node');
+        Magpie.init({ dsn: process.env.MAGPIE_DSN, environment: process.env.NODE_ENV });
+    }
+}
+
+export async function onRequestError(error: unknown, request: { path: string; method: string }) {
+    if (process.env.NEXT_RUNTIME === 'nodejs') {
+        const Magpie = await import('@greenhat-services/magpie-node');
+        Magpie.withScope((scope) => {
+            scope.setExtra('path', request.path);
+            scope.setExtra('method', request.method);
+            Magpie.captureException(error);
+        });
+        await Magpie.flush(2000);
+    }
+}
+```
+
+Notes:
+
+- These React and Next.js setups have not been run in a real app yet.
+- The Node SDK is not used on the Edge runtime, so errors from middleware and edge routes are not reported.
+- `NEXT_PUBLIC_` values are inlined into the browser bundle at build time. Set them where you build.
+- Source map upload is only automated for Vite and Nuxt. Without it, stack traces from minified builds are not readable.
+- Leave `dsn` unset in development to keep `next dev` noise out of Magpie.
+
 ## Plain browser, Node
 
 ```ts
@@ -152,7 +273,7 @@ Nothing about a person is sent unless you call `setUser`. By default an event ca
 - Browser sessions, so crash-free sessions and release adoption stay empty for Vue and Nuxt apps.
 - Session replays.
 - Function names in stack traces stay minified (the file, line and source context are right). That is a limit of how Magpie reads source maps.
-- React and Next.js.
+- A dedicated React and Next.js package (component-aware errors, route-named transactions, automatic source map upload). See [React and Next.js](#react-and-nextjs) for the manual setup.
 
 ## Develop
 
